@@ -45,7 +45,6 @@ def test_plan_respects_risk_budget_and_protection_side():
     assert verdict.volume >= 0.01
     assert verdict.risk_amount <= 50.0 + 0.01
     assert verdict.stop_loss < 2000 + 90 * 0.12
-    assert verdict.take_profit > 2000 + 90 * 0.12
 
 
 def test_daily_loss_latch_blocks_plan():

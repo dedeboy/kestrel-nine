@@ -36,7 +36,8 @@ class BrokerConnector(ABC):
         self._positions_handler = positions_handler
 
     @abstractmethod
-    async def connect(self, login: str, password: str, server: str, *, provider_name: str = "") -> str:
+    async def connect(self, login: str, password: str, server: str, *, provider_name: str = "",
+                      host: str | None = None) -> str:
         """Connect the live account. Returns the external account id."""
 
     @abstractmethod
@@ -59,7 +60,7 @@ class BrokerConnector(ABC):
 
     @abstractmethod
     async def place_market_order(self, symbol: str, side: Side, volume: float, stop_loss: float,
-                                 take_profit: float, client_id: str, comment: str = "",
+                                 client_id: str, comment: str = "",
                                  slippage: int | None = None) -> OrderResult: ...
 
     @abstractmethod

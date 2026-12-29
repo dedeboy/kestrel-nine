@@ -78,7 +78,7 @@ fun BookScreen(ui: UiState, viewModel: DeskViewModel) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("The book remembers.", style = MaterialTheme.typography.headlineLarge)
-                Text("Every fill, vote, partial and lesson is stored permanently. Metrics below are actual broker P&L, not projected.", style = MaterialTheme.typography.bodyMedium, color = K.Muted)
+                Text("Every fill, vote, stop move and lesson is stored permanently. Metrics below are actual broker P&L, not projected.", style = MaterialTheme.typography.bodyMedium, color = K.Muted)
             }
             IconButton(onClick = { viewModel.loadTrades() }) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "Refresh book", tint = K.Muted)
@@ -220,7 +220,7 @@ private fun TradeCard(trade: TradeDto, currency: String, onClick: () -> Unit) {
                 Text("in ${price(trade.entryPrice)}", style = MaterialTheme.typography.labelSmall, color = K.Muted)
                 if (trade.exitPrice != null) Text("out ${price(trade.exitPrice)}", style = MaterialTheme.typography.labelSmall, color = K.Muted)
                 if (trade.stopLoss != null) Text("SL ${price(trade.stopLoss)}", style = MaterialTheme.typography.labelSmall, color = K.Faint)
-                if (trade.partialVolume > 0) Text("banked ${trade.partialVolume}", style = MaterialTheme.typography.labelSmall, color = K.Amber)
+                if (trade.peakFavorable > 0) Text("peak ${price(trade.peakFavorable)}", style = MaterialTheme.typography.labelSmall, color = K.Mint)
             }
         }
     }
@@ -266,8 +266,8 @@ private fun TradeDetailSheet(trade: TradeDto, currency: String) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KeyValue("Risk at entry", money(trade.riskAmount, currency), K.Muted, Modifier.weight(1f))
-                    KeyValue("Stop", price(trade.stopLoss), K.Coral, Modifier.weight(1f))
-                    KeyValue("Target", price(trade.takeProfit), K.Mint, Modifier.weight(1f))
+                    KeyValue("Initial stop", price(trade.initialStop), K.Muted, Modifier.weight(1f))
+                    KeyValue("Current stop", price(trade.stopLoss), K.Coral, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KeyValue("Opened", dateTime(trade.openedAt), K.Muted, Modifier.weight(1f))
@@ -275,7 +275,7 @@ private fun TradeDetailSheet(trade: TradeDto, currency: String) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KeyValue("Exit reason", trade.closeReason?.let { eventTitle(it) } ?: "running", K.Amber, Modifier.weight(1f))
-                    KeyValue("Partial bank", if (trade.partialVolume > 0) "${trade.partialVolume} lots" else "none", K.Amber, Modifier.weight(1f))
+                    KeyValue("Peak favorable", price(trade.peakFavorable), K.Mint, Modifier.weight(1f))
                 }
             }
         }

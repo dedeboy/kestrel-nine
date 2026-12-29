@@ -31,7 +31,6 @@ class FakeBroker(BrokerConnector):
         self.subscribed: list[str] = []
         self.positions: dict[str, Position] = {}
         self.deals: dict[str, tuple[float, float, float]] = {}
-        self.partial: dict[str, float] = {}
         self.prices: dict[str, tuple[float, float]] = {}
         self._next_id = 1000
         self.fail_connect = False
@@ -43,7 +42,8 @@ class FakeBroker(BrokerConnector):
             trade_allowed=True, account_type="REAL", connected=True,
         )
 
-    async def connect(self, login: str, password: str, server: str, *, provider_name: str = "") -> str:
+    async def connect(self, login: str, password: str, server: str, *, provider_name: str = "",
+                      host: str | None = None) -> str:
         self.connect_calls += 1
         if self.fail_connect or server == "BAD":
             raise BrokerError("test broker refused connection", "CONNECT_FAILED")
@@ -73,7 +73,7 @@ class FakeBroker(BrokerConnector):
         self.subscribed = list(symbols)
 
     async def place_market_order(self, symbol: str, side: Side, volume: float, stop_loss: float,
-                                 take_profit: float, client_id: str, comment: str = "",
+                                 client_id: str, comment: str = "",
                                  slippage: int | None = None) -> OrderResult:
         if not self.connected:
             raise BrokerError("not connected", "NOT_CONNECTED")
@@ -87,7 +87,7 @@ class FakeBroker(BrokerConnector):
         pid = str(self._next_id)
         self.positions[pid] = Position(
             position_id=pid, symbol=symbol, side=side, volume=volume, open_price=entry,
-            current_price=entry, stop_loss=stop_loss, take_profit=take_profit, client_id=client_id,
+            current_price=entry, stop_loss=stop_loss, client_id=client_id,
             opened_at=datetime.now(UTC), initial_stop=stop_loss,
         )
         _ = spec, comment, slippage
@@ -100,8 +100,6 @@ class FakeBroker(BrokerConnector):
             return OrderResult(ok=False, message="Position not found", code="NOT_FOUND")
         if stop_loss is not None:
             pos.stop_loss = stop_loss
-        if take_profit is not None:
-            pos.take_profit = take_profit
         return OrderResult(ok=True, position_id=position_id, message="Modified", code="TRADE_RETCODE_DONE")
 
     def _pnl(self, pos: Position) -> float:
@@ -113,19 +111,12 @@ class FakeBroker(BrokerConnector):
         pos = self.positions.pop(position_id, None)
         if pos is None:
             return OrderResult(ok=False, message="Position not found", code="NOT_FOUND")
-        gross = self._pnl(pos) + self.partial.pop(position_id, 0.0)
+        gross = self._pnl(pos)
         self.deals[position_id] = (gross, 0.0, 0.0)
         return OrderResult(ok=True, position_id=position_id, message="Closed", code="TRADE_RETCODE_DONE")
 
     async def close_position_partial(self, position_id: str, volume: float) -> OrderResult:
-        pos = self.positions.get(position_id)
-        if pos is None or volume >= pos.volume:
-            return OrderResult(ok=False, message="Invalid partial volume", code="INVALID_VOLUME")
-        full_pnl = self._pnl(pos)
-        part_pnl = full_pnl * (volume / pos.volume)
-        self.partial[position_id] = self.partial.get(position_id, 0.0) + part_pnl
-        pos.volume -= volume
-        return OrderResult(ok=True, position_id=position_id, message="Partially closed", code="TRADE_RETCODE_DONE_PARTIAL")
+        return OrderResult(ok=False, message="Partial close disabled", code="NOT_SUPPORTED")
 
     async def get_position_pnl(self, position_id: str) -> tuple[float, float, float] | None:
         return self.deals.get(position_id)
@@ -136,7 +127,7 @@ class FakeBroker(BrokerConnector):
             if pos.symbol == symbol:
                 pos.current_price = ask if pos.side is Side.BUY else bid
                 pos.unrealized_pnl = self._pnl(pos)
-                pos.profit = pos.unrealized_pnl + self.partial.get(pos.position_id, 0.0)
+                pos.profit = pos.unrealized_pnl
 
     def push_tick(self, symbol: str, mid: float, spread: float = 0.03, ts: datetime | None = None) -> Tick:
         tick = Tick(symbol=symbol, bid=mid - spread / 2.0, ask=mid + spread / 2.0, ts=ts or datetime.now(UTC))

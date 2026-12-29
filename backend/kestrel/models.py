@@ -84,7 +84,6 @@ class Position:
     open_price: float
     current_price: float
     stop_loss: float | None = None
-    take_profit: float | None = None
     unrealized_pnl: float = 0.0
     realized_pnl: float = 0.0
     swap: float = 0.0
@@ -96,7 +95,6 @@ class Position:
     pending_modify: bool = False
     initial_stop: float | None = None
     peak_price: float | None = None
-    partial_done: bool = False
 
     @property
     def total_pnl(self) -> float:
@@ -111,7 +109,6 @@ class Position:
             "open_price": self.open_price,
             "current_price": self.current_price,
             "stop_loss": self.stop_loss,
-            "take_profit": self.take_profit,
             "unrealized_pnl": round(self.unrealized_pnl, 2),
             "realized_pnl": round(self.realized_pnl, 2),
             "swap": round(self.swap, 2),
@@ -119,7 +116,6 @@ class Position:
             "opened_at": iso(self.opened_at),
             "comment": self.comment,
             "client_id": self.client_id,
-            "partial_done": self.partial_done,
         }
 
 
@@ -192,7 +188,6 @@ class TradePlan:
     volume: float
     entry: float
     stop_loss: float
-    take_profit: float
     risk_amount: float
     strategy: str
     strategy_version: int
@@ -207,4 +202,3 @@ class RiskVerdict:
     volume: float = 0.0
     risk_amount: float = 0.0
     stop_loss: float = 0.0
-    take_profit: float = 0.0

@@ -74,13 +74,13 @@ async def test_full_live_flow_entry_partial_close_and_learning(tmp_path):
         assert fake.positions[pos_id].stop_loss is not None
         assert await wait_until(lambda: pos_id in desk._positions)
 
-        # A favorable move should bank a partial and tighten the stop via the protection agent.
+        # A favorable move should tighten the stop via the trailing stop-loss and record the peak.
         last_mid = 2000 + 89 * 0.12
         fake.push_price("XAUUSD", last_mid + 1.8 - 0.015, last_mid + 1.8 + 0.015)
         await desk.process_tick(Tick("XAUUSD", last_mid + 1.8 - 0.015, last_mid + 1.8 + 0.015))
-        await asyncio.sleep(0.15)
+        assert await wait_until(lambda: (db.get_trade_by_position(pos_id) or {}).get("stop_loss", 0) > trade["entry_price"])
         managed = db.get_trade_by_position(pos_id)
-        assert managed["partial_volume"] > 0
+        assert managed["initial_stop"] == trade["initial_stop"]
         assert managed["stop_loss"] is not None and managed["stop_loss"] > trade["entry_price"]
         assert managed["peak_favorable"] > 0
 

@@ -72,7 +72,7 @@ class Coordinator:
         opposition_share = opposing / total if total > 0 else 0.0
         if opposition_share > 0.34 and agreeing < 4:
             return block(f"Strong opposing bloc ({opposition_share:.0%} weighted)")
-        if window.session() == "rollover":
+        if window.session(ctx.now) == "rollover":
             return block("Rollover window: spreads unreliable, standing down")
 
         return ConsensusDecision(

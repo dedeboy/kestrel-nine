@@ -17,7 +17,7 @@ class DeskSettings(BaseSettings):
     )
 
     app_name: str = "Kestrel Nine Execution Desk"
-    version: str = "0.3.0"
+    version: str = "0.4.0"
     api_key: str = Field(min_length=8)
     data_dir: Path = Path("./data")
     encryption_key: str | None = None
@@ -45,7 +45,13 @@ PROVIDERS: list[dict] = [
         "id": "icmarkets",
         "name": "IC Markets",
         "region": "Global",
-        "servers": ["ICMarketsSC-Live01", "ICMarketsSC-Live02", "ICMarketsSC-Demo"],
+        "servers": ["ICMarketsSC-MT5", "ICMarketsSC-MT5-2", "ICMarketsSC-Demo", "ICMarketsSC-MT5-Demo03"],
+    },
+    {
+        "id": "deriv",
+        "name": "Deriv",
+        "region": "Global",
+        "servers": ["DerivSVG-Server", "DerivSVG-Server-02", "DerivSVG-Server-03", "Deriv-Demo"],
     },
     {
         "id": "exness",

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS account (
     provider_name TEXT NOT NULL DEFAULT '',
     login TEXT NOT NULL,
     server TEXT NOT NULL,
+    webterm_host TEXT NOT NULL DEFAULT '',
     password_enc TEXT NOT NULL,
     broker_account_id TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_price REAL NOT NULL,
     exit_price REAL,
     stop_loss REAL,
+    initial_stop REAL,
     take_profit REAL,
     opened_at TEXT NOT NULL,
     closed_at TEXT,
@@ -178,7 +180,20 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            self._migrate()
             self._conn.commit()
+
+    def _columns(self, table: str) -> set[str]:
+        return {str(r["name"]) for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+    def _migrate(self) -> None:
+        if "webterm_host" not in self._columns("account"):
+            self._conn.execute("ALTER TABLE account ADD COLUMN webterm_host TEXT NOT NULL DEFAULT ''")
+        if "initial_stop" not in self._columns("trades"):
+            self._conn.execute("ALTER TABLE trades ADD COLUMN initial_stop REAL")
+        self._conn.execute(
+            "UPDATE trades SET initial_stop = stop_loss WHERE initial_stop IS NULL AND stop_loss IS NOT NULL"
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -195,15 +210,16 @@ class Database:
             existing = self._conn.execute("SELECT * FROM account WHERE id = 1").fetchone()
             if existing is None:
                 self._conn.execute(
-                    """INSERT INTO account (id, provider_id, provider_name, login, server, password_enc,
-                       broker_account_id, status, status_detail, broker_name, currency,
+                    """INSERT INTO account (id, provider_id, provider_name, login, server, webterm_host,
+                       password_enc, broker_account_id, status, status_detail, broker_name, currency,
                        account_type, leverage, created_at, updated_at)
-                       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         values["provider_id"],
                         values.get("provider_name", ""),
                         values["login"],
                         values["server"],
+                        values.get("webterm_host", ""),
                         values["password_enc"],
                         values.get("broker_account_id"),
                         values.get("status", "pending"),
@@ -218,7 +234,7 @@ class Database:
                 )
             else:
                 allowed = {
-                    "provider_id", "provider_name", "login", "server", "password_enc",
+                    "provider_id", "provider_name", "login", "server", "webterm_host", "password_enc",
                     "broker_account_id", "status", "status_detail", "broker_name",
                     "currency", "account_type", "leverage",
                 }
@@ -233,12 +249,24 @@ class Database:
     def get_config(self) -> DeskConfig:
         with self._lock:
             row = self._conn.execute("SELECT json FROM settings WHERE id = 1").fetchone()
-        if row is None:
-            return DeskConfig()
-        try:
-            return DeskConfig.model_validate_json(row["json"])
-        except Exception:
-            return DeskConfig()
+            if row is None:
+                return DeskConfig()
+            try:
+                raw = json.loads(row["json"])
+                if not isinstance(raw, dict):
+                    raise ValueError("settings must be an object")
+                defaults = DeskConfig().model_dump()
+                cleaned = {k: v for k, v in raw.items() if k in defaults}
+                config = DeskConfig.model_validate(cleaned)
+                if cleaned != raw:
+                    self._conn.execute(
+                        "UPDATE settings SET json = ?, updated_at = ? WHERE id = 1",
+                        (config.model_dump_json(), iso()),
+                    )
+                    self._conn.commit()
+                return config
+            except Exception:
+                return DeskConfig()
 
     def save_config(self, config: DeskConfig) -> DeskConfig:
         with self._lock:
@@ -373,12 +401,12 @@ class Database:
         with self._lock:
             cur = self._conn.execute(
                 """INSERT INTO trades (account_id, broker_position_id, client_id, symbol, side, volume,
-                   risk_amount, entry_price, stop_loss, take_profit, opened_at, strategy, strategy_version,
+                   risk_amount, entry_price, stop_loss, initial_stop, opened_at, strategy, strategy_version,
                    votes_json, decision_json)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     account_id, broker_position_id, plan.client_id, plan.symbol, plan.side.value,
-                    plan.volume, plan.risk_amount, plan.entry, plan.stop_loss, plan.take_profit, now,
+                    plan.volume, plan.risk_amount, plan.entry, plan.stop_loss, plan.stop_loss, now,
                     plan.strategy, plan.strategy_version,
                     json.dumps([o.to_dict() for o in plan.decision.opinions]),
                     json.dumps(plan.decision.to_dict()),
@@ -427,16 +455,13 @@ class Database:
             )
             self._conn.commit()
 
-    def update_trade_management(self, trade_id: int, stop_loss: float | None, peak_favorable: float,
-                                partial_done: bool, partial_pnl: float, partial_volume: float) -> None:
+    def update_trade_management(self, trade_id: int, stop_loss: float | None, peak_favorable: float) -> None:
         with self._lock:
             self._conn.execute(
-                """UPDATE trades SET stop_loss = COALESCE(?, stop_loss), peak_favorable = ?,
-                   partial_pnl = ?, partial_volume = ? WHERE id = ? AND status = 'open'""",
-                (stop_loss, peak_favorable, partial_pnl, partial_volume, trade_id),
+                """UPDATE trades SET stop_loss = COALESCE(?, stop_loss), peak_favorable = ?
+                   WHERE id = ? AND status = 'open'""",
+                (stop_loss, peak_favorable, trade_id),
             )
-            # partial_done is derivable from partial_volume; kept as an argument for call-site clarity.
-            _ = partial_done
             self._conn.commit()
 
     def list_trades(self, limit: int = 100, offset: int = 0, symbol: str | None = None,
@@ -456,6 +481,7 @@ class Database:
         out = []
         for row in rows:
             item = dict(row)
+            item.pop("take_profit", None)
             for key in ("votes_json", "decision_json"):
                 try:
                     item[key.replace("_json", "")] = json.loads(item.pop(key) or "[]")
@@ -587,6 +613,7 @@ class Database:
         trade = self.get_trade(trade_id)
         if trade is None:
             return None
+        trade.pop("take_profit", None)
         for key in ("votes_json", "decision_json"):
             try:
                 trade[key.replace("_json", "")] = json.loads(trade.pop(key) or "[]")

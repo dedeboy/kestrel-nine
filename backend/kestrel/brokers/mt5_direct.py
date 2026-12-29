@@ -19,6 +19,7 @@ from mt5direct import (
 
 from ..models import AccountInfo, OrderResult, Position, Side, SymbolSpec, Tick, utcnow
 from .base import BrokerConnector, BrokerError
+from .webterm import resolve_web_host
 
 log = logging.getLogger("kestrel.mt5_direct")
 
@@ -32,13 +33,6 @@ _TRADE_MODES = {
     "FULL": "SYMBOL_TRADE_MODE_FULL",
 }
 _SUCCESS_RETCODES = {10008, 10009, 10010}
-# Known broker Web Terminal hosts used when the public server-name registry has no entry yet.
-_KNOWN_WEB_HOSTS = {
-    "Deriv-Demo": "mt5-demo-web.deriv.com",
-    "DerivSVG-Server": "mt5-real01-web.deriv.com",
-    "DerivSVG-Server-02": "mt5-real02-web.deriv.com",
-    "DerivSVG-Server-03": "mt5-real03-web.deriv.com",
-}
 
 
 def _dt(value: Any) -> datetime:
@@ -71,7 +65,6 @@ def _position_from_mt5(pos: Any) -> Position:
         open_price=float(pos.price_open),
         current_price=float(pos.price_current),
         stop_loss=float(pos.sl) if pos.sl else None,
-        take_profit=float(pos.tp) if pos.tp else None,
         unrealized_pnl=profit,
         realized_pnl=0.0,
         swap=0.0,
@@ -110,6 +103,7 @@ class Mt5DirectBroker(BrokerConnector):
         self._connected = False
         self._login = ""
         self._server = ""
+        self._webterm_host = ""
         self._external_account_id: str | None = None
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -117,6 +111,10 @@ class Mt5DirectBroker(BrokerConnector):
     @property
     def external_account_id(self) -> str | None:
         return self._external_account_id
+
+    @property
+    def webterm_host(self) -> str:
+        return self._webterm_host
 
     def _on_tick_thread(self, tick: Any) -> None:
         handler = self._tick_handler
@@ -145,22 +143,10 @@ class Mt5DirectBroker(BrokerConnector):
         except Exception:
             log.exception("position dispatch failed")
 
-    def _connect_sync(self, login: str, password: str, server: str) -> tuple[MT5Client, Any]:
-        try:
-            client = MT5Client.from_server(server, verify_ssl=self._verify_ssl)
-        except ServerNotFound:
-            host = _KNOWN_WEB_HOSTS.get(server)
-            if not host:
-                raise
-            try:
-                from mt5direct import discover_from_url
-                discover_from_url(f"https://{host}/terminal")
-            except Exception:
-                pass
-            try:
-                client = MT5Client.from_server(server, verify_ssl=self._verify_ssl)
-            except ServerNotFound:
-                client = MT5Client(host=host, server=server, verify_ssl=self._verify_ssl)
+    def _connect_sync(self, login: str, password: str, server: str, provider_name: str,
+                      host: str | None) -> tuple[MT5Client, Any, str]:
+        resolved = resolve_web_host(server, provider_name=provider_name, host=host)
+        client = MT5Client(host=resolved, server=server, verify_ssl=self._verify_ssl)
         client.on_tick(self._on_tick_thread)
         client.on_position_change(self._on_positions_thread)
         client.connect()
@@ -168,7 +154,7 @@ class Mt5DirectBroker(BrokerConnector):
             client.login(int(login), password)
             summary = client.get_account_summary()
             client.start_heartbeat(30)
-            return client, summary
+            return client, summary, resolved
         except Exception:
             try:
                 client.close()
@@ -176,10 +162,13 @@ class Mt5DirectBroker(BrokerConnector):
                 pass
             raise
 
-    async def connect(self, login: str, password: str, server: str, *, provider_name: str = "") -> str:
+    async def connect(self, login: str, password: str, server: str, *, provider_name: str = "",
+                      host: str | None = None) -> str:
         self._loop = asyncio.get_running_loop()
         try:
-            client, summary = await asyncio.to_thread(self._connect_sync, login, password, server)
+            client, summary, resolved = await asyncio.to_thread(
+                self._connect_sync, login, password, server, provider_name, host,
+            )
         except (ServerNotFound, LoginFailed, ConnectionFailed, ConnectionLost, MT5Error) as exc:
             raise BrokerError(f"MT5 Web Terminal could not connect {server}: {exc}", "CONNECT_FAILED") from exc
         except Exception as exc:
@@ -188,6 +177,7 @@ class Mt5DirectBroker(BrokerConnector):
         self._connected = True
         self._login = str(login)
         self._server = server
+        self._webterm_host = resolved
         self._external_account_id = f"{server}:{login}"
         if summary is not None:
             info = self._account_from_summary(summary)
@@ -324,12 +314,12 @@ class Mt5DirectBroker(BrokerConnector):
         return OrderResult(ok=False, message=str(outcome), code=fallback_code or "UNKNOWN")
 
     def _place_sync(self, client: MT5Client, symbol: str, side: Side, volume: float, stop_loss: float,
-                    take_profit: float, client_id: str) -> OrderResult:
+                    client_id: str) -> OrderResult:
         comment = client_id[:31]
         if side is Side.BUY:
-            outcome = client.buy(symbol, volume, sl=stop_loss, tp=take_profit, comment=comment)
+            outcome = client.buy(symbol, volume, sl=stop_loss, tp=0.0, comment=comment)
         else:
-            outcome = client.sell(symbol, volume, sl=stop_loss, tp=take_profit, comment=comment)
+            outcome = client.sell(symbol, volume, sl=stop_loss, tp=0.0, comment=comment)
         if outcome is None:
             raise BrokerError(f"EFFECT_UNKNOWN: no execution report for {client_id}", "EFFECT_UNKNOWN")
         result = self._result_from_outcome(outcome)
@@ -348,13 +338,13 @@ class Mt5DirectBroker(BrokerConnector):
         return result
 
     async def place_market_order(self, symbol: str, side: Side, volume: float, stop_loss: float,
-                                 take_profit: float, client_id: str, comment: str = "",
+                                 client_id: str, comment: str = "",
                                  slippage: int | None = None) -> OrderResult:
         if not self._connected or self._client is None:
             raise BrokerError("MT5 Web Terminal is not connected", "NOT_CONNECTED")
         try:
             return await asyncio.wait_for(
-                self._call(self._place_sync, symbol, side, volume, stop_loss, take_profit, client_id),
+                self._call(self._place_sync, symbol, side, volume, stop_loss, client_id),
                 timeout=45.0,
             )
         except asyncio.TimeoutError as exc:
@@ -373,7 +363,7 @@ class Mt5DirectBroker(BrokerConnector):
         outcome = client.modify_sl_tp(
             pos.symbol, ticket,
             sl=float(stop_loss if stop_loss is not None else pos.sl),
-            tp=float(take_profit if take_profit is not None else pos.tp),
+            tp=float(take_profit) if take_profit is not None else 0.0,
         )
         if outcome is None:
             raise BrokerError(f"EFFECT_UNKNOWN: no execution report for position {position_id}", "EFFECT_UNKNOWN")

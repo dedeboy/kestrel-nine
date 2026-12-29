@@ -21,7 +21,7 @@ def trade_plan() -> TradePlan:
         symbol="XAUUSD", direction=1, side=Side.BUY, score=0.7, consensus=0.7, agreeing=4, active=5,
         tradeable=True, reason="ok", opinions=opinions, regime="trend",
     )
-    return TradePlan("XAUUSD", Side.BUY, 0.1, 2000.0, 1998.0, 2002.5, 20.0, "Kestrel Fusion · XAUUSD", 1, decision, "client-1")
+    return TradePlan("XAUUSD", Side.BUY, 0.1, 2000.0, 1998.0, 20.0, "Kestrel Fusion · XAUUSD", 1, decision, "client-1")
 
 
 def test_ledger_is_append_only_and_learning_persists(tmp_path):
@@ -30,7 +30,7 @@ def test_ledger_is_append_only_and_learning_persists(tmp_path):
     trade_id = db.create_trade(1, plan, "pos-1")
     assert db.get_trade_by_position("pos-1")["status"] == "open"
     before = db.agent_weight("trend", "XAUUSD")
-    db.close_trade(trade_id, 2002.0, 20.0, "take_profit")
+    db.close_trade(trade_id, 2002.0, 20.0, "trailing_stop")
     trade = db.get_trade(trade_id)
     updates = Learner(db).on_trade_closed(trade, 20.0, 20.0)
     assert len(updates) == 5

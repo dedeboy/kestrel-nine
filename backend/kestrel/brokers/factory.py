@@ -3,10 +3,12 @@ from __future__ import annotations
 from ..config import DeskSettings
 from .base import BrokerConnector
 from .mt5_direct import Mt5DirectBroker
+from .webterm import configure_discovery
 
 
 def create_live_connector(settings: DeskSettings) -> BrokerConnector:
     """Universal MT5 Web Terminal connector. No paper/simulator branch and no broker API key."""
+    configure_discovery(settings.data_dir)
     return Mt5DirectBroker()
 
 

@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..agents.base import AGENT_CATALOG, VOTING_AGENTS
 from ..agents.coordinator import Coordinator
 from ..agents.learner import Learner
-from ..agents.risk import RiskManager, price_value_per_lot, round_to_tick, round_volume
+from ..agents.risk import RiskManager, price_value_per_lot, round_to_tick
 from ..brokers.base import BrokerConnector, BrokerError, BrokerNotConfigured
 from ..brokers.factory import create_live_connector, resolve_broker_symbols
 from ..config import PROVIDERS, DeskSettings
@@ -78,7 +78,6 @@ class TradingDesk:
         self._close_reasons: dict[str, str] = {}
         self._pending_close: set[str] = set()
         self._pending_symbols: set[str] = set()
-        self._pending_partial: set[str] = set()
         self._pending_modify: set[str] = set()
         self._unknown_orders: dict[str, tuple[TradePlan, float]] = {}
         self._cooldowns: dict[str, float] = {}
@@ -154,6 +153,7 @@ class TradingDesk:
             external_id = await self.connector.connect(
                 login=account["login"], password=password, server=account["server"],
                 provider_name=account.get("provider_name", ""),
+                host=account.get("webterm_host") or None,
             )
             await self._after_connected(external_id)
         except Exception as exc:
@@ -193,7 +193,6 @@ class TradingDesk:
         self._missing.clear()
         self._pending_symbols.clear()
         self._pending_close.clear()
-        self._pending_partial.clear()
         self._pending_modify.clear()
         self._unknown_orders.clear()
         self._signals.clear()
@@ -204,6 +203,7 @@ class TradingDesk:
             provider_name=req.provider_name or provider["name"],
             login=req.login,
             server=req.server,
+            webterm_host=req.host.strip(),
             password_enc=encrypted,
             status="connecting",
             status_detail=self.account_status_detail,
@@ -239,6 +239,7 @@ class TradingDesk:
             self.db.upsert_account(status="connecting", status_detail=self.account_status_detail)
             external_id = await self.connector.connect(
                 login=req.login, password=req.password, server=req.server, provider_name=provider_name,
+                host=req.host.strip() or None,
             )
             await self._after_connected(external_id)
         except Exception as exc:
@@ -277,11 +278,16 @@ class TradingDesk:
         self.account_status_detail = f"Live terminal connected · {len(self._active_symbols)} symbols streamed"
         self._day = utcnow().strftime("%Y-%m-%d")
         self._day_start_equity = self.db.day_start_equity(1, self._day, info.equity)
-        self.db.upsert_account(
-            broker_account_id=external_id, status="connected", status_detail=self.account_status_detail,
-            broker_name=info.broker, currency=info.currency, account_type=info.account_type,
-            leverage=info.leverage,
-        )
+        update_values = {
+            "broker_account_id": external_id, "status": "connected",
+            "status_detail": self.account_status_detail, "broker_name": info.broker,
+            "currency": info.currency, "account_type": info.account_type,
+            "leverage": info.leverage,
+        }
+        resolved_host = getattr(self.connector, "webterm_host", "")
+        if resolved_host:
+            update_values["webterm_host"] = resolved_host
+        self.db.upsert_account(**update_values)
         await self.connector.subscribe_symbols(self._active_symbols)
         self._on_positions(await self.connector.get_positions())
         self.db.save_equity(1, info.equity, info.balance, info.margin, info.free_margin)
@@ -438,7 +444,7 @@ class TradingDesk:
         if self.account:
             self._check_daily_loss(self.account)
 
-        # Protection first: never let heavy signal math delay a stop, partial or trail.
+        # Protection first: never let heavy signal math delay a stop or trail.
         self._manage_open_positions(tick)
 
         if self.account is not None and self.account_status == "connected":
@@ -534,7 +540,7 @@ class TradingDesk:
         self._trade_times.append(now)
         self.db.append_event("entry_approved", {
             "symbol": symbol, "side": plan.side.value, "volume": plan.volume, "entry": plan.entry,
-            "stop_loss": plan.stop_loss, "take_profit": plan.take_profit, "risk_amount": round(plan.risk_amount, 2),
+            "stop_loss": plan.stop_loss, "risk_amount": round(plan.risk_amount, 2),
             "consensus": round(decision.consensus, 4), "agreeing": decision.agreeing, "regime": decision.regime,
             "strategy": plan.strategy, "strategy_version": plan.strategy_version,
             "cycle_ms": round(elapsed_ms, 3), "client_id": plan.client_id,
@@ -557,7 +563,7 @@ class TradingDesk:
                 return
             result = await self.connector.place_market_order(
                 symbol=plan.symbol, side=plan.side, volume=plan.volume, stop_loss=plan.stop_loss,
-                take_profit=plan.take_profit, client_id=plan.client_id, comment="K9",
+                client_id=plan.client_id, comment="K9",
                 slippage=self.config.slippage_points,
             )
             self._exec_latency.append((time.perf_counter() - started) * 1000.0)
@@ -625,15 +631,13 @@ class TradingDesk:
             return False
         direction = plan.side.direction
         stop_distance = abs(plan.entry - plan.stop_loss)
-        take_distance = abs(plan.take_profit - plan.entry)
-        if stop_distance <= 0 or take_distance <= 0:
+        if stop_distance <= 0:
             return False
         adverse = (new_entry - plan.entry) * direction
         if adverse > stop_distance * 0.35:
             return False
         plan.entry = new_entry
         plan.stop_loss = round_to_tick(new_entry - direction * stop_distance, tick_size)
-        plan.take_profit = round_to_tick(new_entry + direction * take_distance, tick_size)
         value = price_value_per_lot(plan.symbol, spec, new_entry, self.account.currency if self.account else "USD")
         plan.risk_amount = abs(plan.entry - plan.stop_loss) * value * plan.volume
         return True
@@ -647,12 +651,12 @@ class TradingDesk:
         trade_id = self.db.create_trade(1, plan, position_id)
         self.db.append_trade_event(trade_id, "opened", {
             "position_id": position_id, "symbol": plan.symbol, "side": plan.side.value, "volume": plan.volume,
-            "entry": plan.entry, "stop_loss": plan.stop_loss, "take_profit": plan.take_profit,
+            "entry": plan.entry, "stop_loss": plan.stop_loss, "initial_stop": plan.stop_loss,
             "risk_amount": round(plan.risk_amount, 2), "consensus": round(plan.decision.consensus, 4),
         })
         self.db.append_event("trade_opened", {
             "trade_id": trade_id, "position_id": position_id, "symbol": plan.symbol, "side": plan.side.value,
-            "volume": plan.volume, "entry": plan.entry, "stop_loss": plan.stop_loss, "take_profit": plan.take_profit,
+            "volume": plan.volume, "entry": plan.entry, "stop_loss": plan.stop_loss, "initial_stop": plan.stop_loss,
             "risk_amount": round(plan.risk_amount, 2), "consensus": round(plan.decision.consensus, 4),
             "strategy": plan.strategy, "strategy_version": plan.strategy_version,
         }, trade_id=trade_id, account_id=1)
@@ -682,7 +686,7 @@ class TradingDesk:
         for pos in list(self._positions.values()):
             if pos.symbol != tick.symbol:
                 continue
-            if pos.position_id in self._pending_close or pos.position_id in self._pending_partial:
+            if pos.position_id in self._pending_close:
                 continue
             if pos.pending_modify or pos.position_id in self._pending_modify:
                 continue
@@ -692,13 +696,10 @@ class TradingDesk:
             self._manage_one(pos, trade, tick)
 
     def _manage_one(self, pos: Position, trade: dict[str, Any], tick: Tick) -> None:
-        if float(trade.get("partial_volume", 0.0) or 0.0) > 0:
-            pos.partial_done = True
-        stopped = pos.stop_loss if pos.stop_loss is not None else trade.get("stop_loss")
-        if pos.initial_stop is None:
-            pos.initial_stop = stopped
-        if pos.initial_stop is None:
+        initial_stop = pos.initial_stop or trade.get("initial_stop") or pos.stop_loss or trade.get("stop_loss")
+        if initial_stop is None:
             return
+        pos.initial_stop = float(initial_stop)
         r_distance = abs(pos.open_price - pos.initial_stop)
         if r_distance <= 0:
             return
@@ -714,24 +715,15 @@ class TradingDesk:
             self._spawn_close(pos.position_id, "time_stop")
             return
 
-        if (self.config.partial_tp_enabled and not pos.partial_done
-                and favorable >= r_distance * self.config.partial_tp_r):
-            spec = self._specs.get(pos.symbol)
-            if spec is not None:
-                part = round_volume(pos.volume * self.config.partial_tp_fraction, spec)
-                remaining = round_volume(pos.volume - part, spec)
-                if part >= spec.min_volume and remaining >= spec.min_volume:
-                    self._pending_partial.add(pos.position_id)
-                    asyncio.create_task(self._partial_close(pos, trade, part, favorable), name=f"kestrel-partial-{pos.position_id}")
-
         best_sl: float | None = None
-        if favorable >= r_distance * self.config.breakeven_r:
-            buffer = max(tick.spread, r_distance * 0.04)
-            candidate = round_to_tick(pos.open_price + direction * buffer, tick_size)
-            best_sl = candidate
+        if favorable >= r_distance * self.config.early_breakeven_r:
+            buffer = max(tick.spread, r_distance * 0.03, tick_size * 2.0)
+            best_sl = round_to_tick(pos.open_price + direction * buffer, tick_size)
         if self.config.trailing_enabled and peak >= r_distance * self.config.trail_start_r:
-            locked = peak * (1.0 - self.config.trail_lock_ratio)
-            candidate = round_to_tick(pos.open_price + direction * locked, tick_size)
+            step = self.config.trail_step_r
+            steps = math.floor(peak / (r_distance * step) + 1e-9)
+            locked_r = max(0.0, steps - 1.0) * step
+            candidate = round_to_tick(pos.open_price + direction * locked_r * r_distance, tick_size)
             if best_sl is None or (candidate > best_sl if pos.side is Side.BUY else candidate < best_sl):
                 best_sl = candidate
         if best_sl is None:
@@ -748,14 +740,11 @@ class TradingDesk:
     async def _modify_position(self, pos: Position, trade: dict[str, Any], new_sl: float) -> None:
         assert self.connector is not None
         try:
-            result = await self.connector.modify_position(pos.position_id, stop_loss=new_sl, take_profit=pos.take_profit)
+            result = await self.connector.modify_position(pos.position_id, stop_loss=new_sl)
             if result.ok:
                 old_sl = pos.stop_loss
                 pos.stop_loss = new_sl
-                self.db.update_trade_management(
-                    int(trade["id"]), new_sl, pos.peak_price or 0.0, pos.partial_done, float(trade.get("partial_pnl", 0.0)),
-                    float(trade.get("partial_volume", 0.0)),
-                )
+                self.db.update_trade_management(int(trade["id"]), new_sl, pos.peak_price or 0.0)
                 self.db.append_trade_event(int(trade["id"]), "stop_tightened", {
                     "old_stop": old_sl, "new_stop": new_sl, "peak_favorable": round(pos.peak_price or 0.0, 6),
                 })
@@ -766,37 +755,6 @@ class TradingDesk:
         finally:
             pos.pending_modify = False
             self._pending_modify.discard(pos.position_id)
-
-    async def _partial_close(self, pos: Position, trade: dict[str, Any], volume: float, favorable: float) -> None:
-        assert self.connector is not None
-        try:
-            result = await self.connector.close_position_partial(pos.position_id, volume)
-            if result.ok:
-                spec = self._specs.get(pos.symbol)
-                value = price_value_per_lot(pos.symbol, spec, pos.open_price, self.account.currency if self.account else "USD") if spec else 1.0
-                estimate = favorable * value * volume
-                pos.volume = round_volume(pos.volume - volume, spec) if spec else max(0.0, pos.volume - volume)
-                pos.partial_done = True
-                live = self._positions.get(pos.position_id)
-                if live is not None and live is not pos:
-                    live.volume = pos.volume
-                    live.partial_done = True
-                trade["partial_pnl"] = float(trade.get("partial_pnl", 0.0)) + estimate
-                trade["partial_volume"] = float(trade.get("partial_volume", 0.0)) + volume
-                self.db.update_trade_management(
-                    int(trade["id"]), pos.stop_loss, pos.peak_price or 0.0, True,
-                    float(trade["partial_pnl"]), float(trade["partial_volume"]),
-                )
-                self.db.append_trade_event(int(trade["id"]), "partial_close", {
-                    "volume": volume, "estimated_pnl": round(estimate, 2),
-                    "remaining_volume": pos.volume, "note": "Estimated mark-to-market; final broker deals own the P&L.",
-                })
-            else:
-                self.db.append_trade_event(int(trade["id"]), "partial_rejected", {"message": result.message, "code": result.code})
-        except Exception as exc:
-            self.db.append_trade_event(int(trade["id"]), "partial_failed", {"error": str(exc)})
-        finally:
-            self._pending_partial.discard(pos.position_id)
 
     def _spawn_close(self, position_id: str, reason: str) -> None:
         if position_id in self._pending_close:
@@ -847,19 +805,13 @@ class TradingDesk:
             if old is not None:
                 pos.initial_stop = old.initial_stop
                 pos.peak_price = old.peak_price
-                pos.partial_done = old.partial_done
                 pos.pending_close = old.pending_close
                 pos.pending_modify = old.pending_modify
-                if not pos.partial_done:
-                    trade = self.db.get_trade_by_position(pid)
-                    if trade is not None and float(trade.get("partial_volume", 0.0) or 0.0) > 0:
-                        pos.partial_done = True
             else:
                 trade = self.db.get_trade_by_position(pid)
                 if trade is not None:
-                    pos.initial_stop = trade.get("stop_loss") or pos.stop_loss
+                    pos.initial_stop = trade.get("initial_stop") or trade.get("stop_loss") or pos.stop_loss
                     pos.peak_price = float(trade.get("peak_favorable", 0.0) or 0.0)
-                    pos.partial_done = float(trade.get("partial_volume", 0.0) or 0.0) > 0
                 else:
                     pos.initial_stop = pos.stop_loss
             self._last_known[pid] = pos
@@ -935,7 +887,6 @@ class TradingDesk:
         }, trade_id=int(trade["id"]), account_id=1)
         self._positions.pop(pos.position_id, None)
         self._pending_close.discard(pos.position_id)
-        self._pending_partial.discard(pos.position_id)
         self._missing.pop(pos.position_id, None)
         self._cooldowns[trade["symbol"]] = self._now_epoch() + float(self.config.cooldown_seconds)
 
@@ -951,7 +902,6 @@ class TradingDesk:
         self._last_known.clear()
         self._missing.clear()
         self._pending_close.clear()
-        self._pending_partial.clear()
         self._pending_modify.clear()
         self._pending_symbols.clear()
         self._unknown_orders.clear()
@@ -1019,6 +969,7 @@ class TradingDesk:
             "provider_name": db_account.get("provider_name", ""),
             "login": db_account.get("login", ""),
             "server": db_account.get("server", ""),
+            "webterm_host": db_account.get("webterm_host", ""),
             "broker": acc.broker if acc else db_account.get("broker_name", ""),
             "currency": acc.currency if acc else db_account.get("currency", "USD"),
             "account_type": acc.account_type if acc else db_account.get("account_type", "UNKNOWN"),

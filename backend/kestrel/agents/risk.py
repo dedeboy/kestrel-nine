@@ -111,17 +111,14 @@ class RiskManager:
         cost = spread + tick_size * 2.0
 
         stop_distance = max(spread * 2.6, atr * 2.0, vol * 0.65, tick_size * 8.0)
-        tp_distance = max(stop_distance * 1.25, cost * 1.8, tick_size * 10.0)
         entry = tick.ask if decision.side is Side.BUY else tick.bid
         if entry <= 0:
             return reject("Invalid entry quote")
         if decision.side is Side.BUY:
             stop_loss = round_to_tick(entry - stop_distance, tick_size)
-            take_profit = round_to_tick(entry + tp_distance, tick_size)
         else:
             stop_loss = round_to_tick(entry + stop_distance, tick_size)
-            take_profit = round_to_tick(entry - tp_distance, tick_size)
-        if stop_loss <= 0 or take_profit <= 0:
+        if stop_loss <= 0:
             return reject("Computed protection is non-positive; refusing naked risk")
 
         actual_stop_distance = abs(entry - stop_loss)
@@ -155,7 +152,6 @@ class RiskManager:
             volume=volume,
             risk_amount=actual_risk,
             stop_loss=stop_loss,
-            take_profit=take_profit,
         )
 
     def to_plan(self, ctx: MarketContext, decision: ConsensusDecision, verdict: RiskVerdict,
@@ -170,7 +166,6 @@ class RiskManager:
             volume=verdict.volume,
             entry=entry,
             stop_loss=verdict.stop_loss,
-            take_profit=verdict.take_profit,
             risk_amount=verdict.risk_amount,
             strategy=strategy,
             strategy_version=strategy_version,

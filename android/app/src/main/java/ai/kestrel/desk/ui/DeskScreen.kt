@@ -542,7 +542,6 @@ private fun PositionCard(position: PositionDto, currency: String, onClose: () ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(position.symbol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         StatusPill(position.side, accent, pulsing = false)
-                        if (position.partialDone) StatusPill("PARTIAL BANKED", K.Amber, pulsing = false)
                     }
                     Text("${position.volume} lots · opened ${shortTime(position.openedAt)}", style = MaterialTheme.typography.bodySmall, color = K.Muted)
                 }
@@ -555,10 +554,9 @@ private fun PositionCard(position: PositionDto, currency: String, onClose: () ->
                 KeyValue("Entry", price(position.openPrice), K.Bone, Modifier.weight(1f))
                 KeyValue("Now", price(position.currentPrice), K.Bone, Modifier.weight(1f))
                 KeyValue("Stop", price(position.stopLoss), K.Coral, Modifier.weight(1f))
-                KeyValue("Target", price(position.takeProfit), K.Mint, Modifier.weight(1f))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Talon manages break-even, partial bank and trail on every tick.", style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp), color = K.Faint, modifier = Modifier.weight(1f))
+                Text("Talon manages early break-even and trailing stop on every tick. No target or partial close.", style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp), color = K.Faint, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 GhostButton(text = "CLOSE", onClick = onClose, color = K.Coral, borderColor = K.Coral.copy(alpha = 0.4f), height = 36.dp)
             }

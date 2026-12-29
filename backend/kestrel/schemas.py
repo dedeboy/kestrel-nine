@@ -42,12 +42,9 @@ class DeskConfig(BaseModel):
     target_cycle_ms: float = Field(default=9.0, ge=2.0, le=9.0)
 
     trailing_enabled: bool = True
-    partial_tp_enabled: bool = True
-    breakeven_r: float = Field(default=0.55, ge=0.15, le=2.0)
-    trail_start_r: float = Field(default=0.8, ge=0.2, le=3.0)
-    trail_lock_ratio: float = Field(default=0.45, ge=0.05, le=0.9)
-    partial_tp_r: float = Field(default=1.0, ge=0.3, le=5.0)
-    partial_tp_fraction: float = Field(default=0.5, ge=0.1, le=0.9)
+    early_breakeven_r: float = Field(default=0.20, ge=0.05, le=2.0)
+    trail_start_r: float = Field(default=0.30, ge=0.1, le=3.0)
+    trail_step_r: float = Field(default=0.25, ge=0.05, le=1.0)
     time_stop_seconds: int = Field(default=900, ge=30, le=86400)
     slippage_points: int = Field(default=20, ge=0, le=200)
 
@@ -69,10 +66,8 @@ class DeskConfig(BaseModel):
 
     @model_validator(mode="after")
     def _coherent(self):
-        if self.trail_start_r < self.breakeven_r:
-            raise ValueError("trail_start_r must be >= breakeven_r")
-        if self.partial_tp_r < self.breakeven_r:
-            raise ValueError("partial_tp_r must be >= breakeven_r")
+        if self.trail_start_r < self.early_breakeven_r:
+            raise ValueError("trail_start_r must be >= early_breakeven_r")
         return self
 
 
@@ -82,6 +77,7 @@ class ConnectRequest(BaseModel):
     login: str = Field(pattern=r"^\d{3,16}$")
     password: str = Field(min_length=1, max_length=128)
     server: str = Field(min_length=2, max_length=120)
+    host: str = Field(default="", max_length=200)
 
     @field_validator("login", mode="before")
     @classmethod
@@ -108,12 +104,9 @@ class SettingsPatch(BaseModel):
     max_trades_per_hour: int | None = Field(default=None, ge=1, le=240)
     target_cycle_ms: float | None = Field(default=None, ge=2.0, le=9.0)
     trailing_enabled: bool | None = None
-    partial_tp_enabled: bool | None = None
-    breakeven_r: float | None = Field(default=None, ge=0.15, le=2.0)
-    trail_start_r: float | None = Field(default=None, ge=0.2, le=3.0)
-    trail_lock_ratio: float | None = Field(default=None, ge=0.05, le=0.9)
-    partial_tp_r: float | None = Field(default=None, ge=0.3, le=5.0)
-    partial_tp_fraction: float | None = Field(default=None, ge=0.1, le=0.9)
+    early_breakeven_r: float | None = Field(default=None, ge=0.05, le=2.0)
+    trail_start_r: float | None = Field(default=None, ge=0.1, le=3.0)
+    trail_step_r: float | None = Field(default=None, ge=0.05, le=1.0)
     time_stop_seconds: int | None = Field(default=None, ge=30, le=86400)
     slippage_points: int | None = Field(default=None, ge=0, le=200)
 

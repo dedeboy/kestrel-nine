@@ -135,8 +135,8 @@ fun LabScreen(ui: UiState) {
                 GuardRow("Max open positions", "${config.maxOpenPositions} total · ${config.maxPositionsPerSymbol} per symbol")
                 GuardRow("Consensus gate", "${pct(config.minConsensus * 100.0, 0)} weighted · ${config.minAgreeingAgents} agents minimum")
                 GuardRow("In-process budget", "${config.targetCycleMs.toInt()} ms · entries skipped if exceeded")
-                GuardRow("Profit bank", if (config.partialTpEnabled) "partial ${pct(config.partialTpFraction * 100.0, 0)} at ${config.partialTpR}R" else "partial bank off")
-                GuardRow("Trail", if (config.trailingEnabled) "starts ${config.trailStartR}R · locks ${pct((1 - config.trailLockRatio) * 100.0, 0)} of peak" else "trail off")
+                GuardRow("Profit exit", "no take-profit or partial close · initial protective stop only")
+                GuardRow("Trail", if (config.trailingEnabled) "break-even ${config.earlyBreakevenR}R · starts ${config.trailStartR}R · ${config.trailStepR}R step" else "trail off")
                 GuardRow("Cooldown", "${config.cooldownSeconds}s per symbol after a close")
             }
         }

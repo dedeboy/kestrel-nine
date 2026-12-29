@@ -83,7 +83,6 @@ fun SettingsSheet(ui: UiState, viewModel: DeskViewModel, onDismiss: () -> Unit) 
     var maxOpen by rememberSaveable { mutableStateOf(config.maxOpenPositions) }
     var minAgree by rememberSaveable { mutableStateOf(config.minAgreeingAgents) }
     var trailing by rememberSaveable { mutableStateOf(config.trailingEnabled) }
-    var partialTp by rememberSaveable { mutableStateOf(config.partialTpEnabled) }
     var cooldown by rememberSaveable { mutableStateOf(config.cooldownSeconds) }
     var symbols by remember { mutableStateOf(config.symbols.toSet()) }
     var customSymbol by remember { mutableStateOf("") }
@@ -119,7 +118,7 @@ fun SettingsSheet(ui: UiState, viewModel: DeskViewModel, onDismiss: () -> Unit) 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(account.broker.ifBlank { account.providerName }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text("${account.providerName} · ${account.server}", style = MaterialTheme.typography.bodySmall, color = K.Muted)
+                            Text("${account.providerName} · ${account.server}${if (account.webtermHost.isNotBlank()) " · ${account.webtermHost}" else ""}", style = MaterialTheme.typography.bodySmall, color = K.Muted)
                         }
                         StatusPill(if (account.accountType == "REAL") "REAL FUNDS" else "BROKER ${account.accountType}", if (account.accountType == "REAL") K.Mint else K.Amber, pulsing = false)
                     }
@@ -181,20 +180,13 @@ fun SettingsSheet(ui: UiState, viewModel: DeskViewModel, onDismiss: () -> Unit) 
             Panel(padding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     ToggleRow(
-                        title = "Bank partial profit",
-                        body = "At ${config.partialTpR}R, close ${pct(config.partialTpFraction * 100.0, 0)} and let the rest run.",
-                        checked = partialTp,
-                        onChange = { partialTp = it },
-                    )
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(K.LineSoft))
-                    ToggleRow(
                         title = "Adaptive trail",
-                        body = "After ${config.trailStartR}R, trail ${pct((1 - config.trailLockRatio) * 100.0, 0)} of peak profit and never give back a winner.",
+                        body = "Early break-even arms at ${config.earlyBreakevenR}R, trailing starts at ${config.trailStartR}R and tightens in ${config.trailStepR}R steps. Take-profit and partial closes are disabled.",
                         checked = trailing,
                         onChange = { trailing = it },
                     )
                     Text(
-                        "Break-even arms at ${config.breakevenR}R. Talon also closes a stale loser after ${config.timeStopSeconds / 60} minutes.",
+                        "Talon also closes a stale loser after ${config.timeStopSeconds / 60} minutes.",
                         style = MaterialTheme.typography.bodySmall,
                         color = K.Faint,
                     )
@@ -264,7 +256,6 @@ fun SettingsSheet(ui: UiState, viewModel: DeskViewModel, onDismiss: () -> Unit) 
                         put("min_agreeing_agents", minAgree)
                         put("cooldown_seconds", cooldown)
                         put("trailing_enabled", trailing)
-                        put("partial_tp_enabled", partialTp)
                     }
                     viewModel.updateSettings(patch)
                     onDismiss()

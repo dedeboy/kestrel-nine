@@ -13,8 +13,8 @@ android {
         applicationId = "ai.kestrel.desk"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         val deskUrl = (project.findProperty("kestrelDeskUrl") as String?) ?: "http://127.0.0.1:8787"
         val localKey = (project.findProperty("kestrelLocalKey") as String?) ?: "kestrel-mobile-local-key-v1"
         buildConfigField("String", "DESK_URL", "\"$deskUrl\"")

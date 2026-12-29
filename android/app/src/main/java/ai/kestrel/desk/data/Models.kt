@@ -33,6 +33,7 @@ data class AccountDto(
     val paired: Boolean = false,
     @SerialName("provider_id") val providerId: String = "",
     @SerialName("provider_name") val providerName: String = "",
+    @SerialName("webterm_host") val webtermHost: String = "",
     val login: String = "",
     val server: String = "",
     val broker: String = "",
@@ -112,7 +113,6 @@ data class PositionDto(
     @SerialName("open_price") val openPrice: Double = 0.0,
     @SerialName("current_price") val currentPrice: Double = 0.0,
     @SerialName("stop_loss") val stopLoss: Double? = null,
-    @SerialName("take_profit") val takeProfit: Double? = null,
     @SerialName("unrealized_pnl") val unrealizedPnl: Double = 0.0,
     @SerialName("realized_pnl") val realizedPnl: Double = 0.0,
     val swap: Double = 0.0,
@@ -120,7 +120,6 @@ data class PositionDto(
     @SerialName("opened_at") val openedAt: String = "",
     val comment: String = "",
     @SerialName("client_id") val clientId: String = "",
-    @SerialName("partial_done") val partialDone: Boolean = false,
 )
 
 @Serializable
@@ -233,12 +232,9 @@ data class DeskConfigDto(
     @SerialName("max_trades_per_hour") val maxTradesPerHour: Int = 60,
     @SerialName("target_cycle_ms") val targetCycleMs: Double = 9.0,
     @SerialName("trailing_enabled") val trailingEnabled: Boolean = true,
-    @SerialName("partial_tp_enabled") val partialTpEnabled: Boolean = true,
-    @SerialName("breakeven_r") val breakevenR: Double = 0.55,
-    @SerialName("trail_start_r") val trailStartR: Double = 0.8,
-    @SerialName("trail_lock_ratio") val trailLockRatio: Double = 0.45,
-    @SerialName("partial_tp_r") val partialTpR: Double = 1.0,
-    @SerialName("partial_tp_fraction") val partialTpFraction: Double = 0.5,
+    @SerialName("early_breakeven_r") val earlyBreakevenR: Double = 0.20,
+    @SerialName("trail_start_r") val trailStartR: Double = 0.30,
+    @SerialName("trail_step_r") val trailStepR: Double = 0.25,
     @SerialName("time_stop_seconds") val timeStopSeconds: Int = 900,
     @SerialName("slippage_points") val slippagePoints: Int = 20,
 )
@@ -275,6 +271,7 @@ data class ConnectRequest(
     val login: String,
     val password: String,
     val server: String,
+    val host: String = "",
 )
 
 @Serializable
@@ -292,7 +289,7 @@ data class TradeDto(
     @SerialName("entry_price") val entryPrice: Double = 0.0,
     @SerialName("exit_price") val exitPrice: Double? = null,
     @SerialName("stop_loss") val stopLoss: Double? = null,
-    @SerialName("take_profit") val takeProfit: Double? = null,
+    @SerialName("initial_stop") val initialStop: Double? = null,
     @SerialName("opened_at") val openedAt: String = "",
     @SerialName("closed_at") val closedAt: String? = null,
     val pnl: Double = 0.0,
@@ -304,8 +301,6 @@ data class TradeDto(
     val votes: List<VoteDto> = emptyList(),
     val decision: JsonElement? = null,
     @SerialName("peak_favorable") val peakFavorable: Double = 0.0,
-    @SerialName("partial_pnl") val partialPnl: Double = 0.0,
-    @SerialName("partial_volume") val partialVolume: Double = 0.0,
     val events: List<EventDto> = emptyList(),
 )
 

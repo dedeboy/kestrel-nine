@@ -7,7 +7,8 @@ from pydantic import ValidationError
 
 from kestrel.agents.risk import round_to_tick
 from kestrel.brokers.factory import create_live_connector, resolve_broker_symbols
-from kestrel.brokers.mt5_direct import Mt5DirectBroker, _KNOWN_WEB_HOSTS, _position_from_mt5, _spec_from_mt5
+from kestrel.brokers.mt5_direct import Mt5DirectBroker, _position_from_mt5, _spec_from_mt5
+from kestrel.brokers.webterm import KNOWN_WEB_HOSTS as _KNOWN_WEB_HOSTS
 from kestrel.config import DeskSettings
 from kestrel.models import Side
 from mt5direct import TradeAck, TradeResult
@@ -51,7 +52,7 @@ def test_direct_model_converters():
         price_current=1999.0, sl=2002.0, tp=1995.0, profit=10.0, time_open=1766916000,
         comment="K9-XAUUSD-abcdefghij",
     ))
-    assert pos.side is Side.SELL and pos.stop_loss == 2002.0 and pos.take_profit == 1995.0
+    assert pos.side is Side.SELL and pos.stop_loss == 2002.0
     assert pos.position_id == "55" and pos.client_id == "K9-XAUUSD-abcdefghij"
     spec = _spec_from_mt5(SimpleNamespace(
         name="XAUUSD", digits=2, trade_mode="FULL", contract_size=100.0,

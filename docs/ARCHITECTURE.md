@@ -10,17 +10,17 @@
 └──────────────────────────┘        snapshots           └──────────────────────────────┘        ticks / orders           └────────────────────┘
 ```
 
-The phone never holds the broker password after onboarding and never keeps trading by itself. The desk is the always-on execution authority and is the only holder of the MT5 credentials. `Mt5DirectBroker` signs in to the broker’s own MT5 Web Terminal directly — no broker API key, no desktop helper.
+The phone never holds the broker password after onboarding and never keeps trading by itself. The desk is the always-on execution authority and is the only holder of the MT5 credentials. `Mt5DirectBroker` signs in to the broker’s own MT5 Web Terminal directly — no broker API key, no desktop helper. `brokers/webterm.py` resolves the Web Terminal host from `known_hosts`/learned registry entries, probes candidates, and falls back to web discovery; resolved hosts are persisted in `data/webterm_hosts.json` and discovery patterns in `data/webterm_patterns.json`. An explicit host override can be supplied when connecting.
 
 ## Tick → order pipeline
 
 1. `Mt5DirectBroker` receives live ticks from the direct MT5 Web Terminal connection and pushes each `Tick` into a bounded asyncio queue (non-blocking; dropped ticks are counted).
 2. `TradingDesk._process_loop` takes one tick and starts a high-resolution timer.
 3. `MarketBook` adds the quote (duplicate bid/ask pairs are ignored).
-4. **Protection first:** `_manage_open_positions` checks time stop, partial-bank trigger, break-even and trail for any position on that symbol. Broker-side SL/TP remain the last line of defence.
+4. **Protection first:** `_manage_open_positions` checks time stop, early break-even and stepped trail for any position on that symbol. Broker-side stop loss remains the last line of defence.
 5. If armed and flat on that symbol, Conductor calls the five signal agents synchronously (no network inside the budget), applies regime multipliers and learned weights, and produces `ConsensusDecision`.
-6. Sentinel (RiskManager) checks daily latch, position caps, hourly ceiling, cooldown, margin level, symbol trade mode, spread/volatility gate, stop/target geometry and risk-based volume.
-7. If allowed and elapsed ≤ `target_cycle_ms` (3–9 ms, hard max 9), Talon re-anchors protection to the latest quote, rejects stale entries beyond 0.35R adverse move, and sends a market order with absolute SL/TP and a unique `clientId`.
+6. Sentinel (RiskManager) checks daily latch, position caps, hourly ceiling, cooldown, margin level, symbol trade mode, spread/volatility gate, stop geometry and risk-based volume.
+7. If allowed and elapsed ≤ `target_cycle_ms` (3–9 ms, hard max 9), Talon re-anchors protection to the latest quote, rejects stale entries beyond 0.35R adverse move, and sends a market order with an absolute stop loss (no take profit) and a unique `clientId`.
 8. If elapsed exceeded the budget, the entry is **skipped** and `latency_skip` is appended to the ledger. The cycle is measured per quote, including non-trading quotes.
 9. Reconciliation runs every second: positions/account are refreshed, unknown order outcomes are adopted by `clientId`, and tracked trades that vanished from the broker are finalised.
 
@@ -32,15 +32,14 @@ The phone never holds the broker password after onboarding and never keeps tradi
 
 ## Execution semantics
 
-- **Entry:** market order with absolute stop loss and take profit. No naked orders: RiskManager refuses non-positive or zero-distance stops.
-- **Partial bank:** at `partial_tp_r` × initial risk, Talon closes `partial_tp_fraction` of the position if both the partial and remaining volumes respect the broker's min volume and step. Remaining position continues with break-even and trail.
-- **Break-even:** at `breakeven_r` × R, stop moves to entry ± max(spread, 0.04R), only if at least two ticks away from the current exit price.
-- **Trail:** after `trail_start_r` × R, stop locks `(1 − trail_lock_ratio)` of peak favourable excursion. Only improved and safe stops are sent. Failed/modify-rejected updates are logged, never hidden.
+- **Entry:** market order with an absolute stop loss only. No naked orders: RiskManager refuses non-positive or zero-distance stops. There is no take-profit target and no partial close; the position runs until its stop, trail, time stop or manual close.
+- **Early break-even:** at `early_breakeven_r` × R (default 0.20R), stop moves to entry ± max(spread, 0.03R, 2 ticks), only if safe against the current exit price.
+- **Trail:** when `trailing_enabled` and peak favourable excursion ≥ `trail_start_r` × R (default 0.30R), the stop locks whole `trail_step_r` × R steps (default 0.25R), holding one step back (`(steps − 1) × step`). Only improved and safe stops are sent. Failed/modify-rejected updates are logged, never hidden.
 - **Time stop:** after `time_stop_seconds`, a non-profitable position is closed.
 - **Manual close / flatten:** sends market close orders; UI requires confirmation. Flatten also disarms the desk.
 - **Daily loss latch:** when equity ≤ day-start equity × (1 − limit), the desk latches for the UTC day, disarms, appends `daily_loss_latch` and schedules a flatten. Re-arm is refused until the next UTC day.
 - **Effect unknown:** timeouts on order calls are never retried. The client id is reconciled against live positions; unresolved outcomes are appended as `effect_unknown_unresolved`.
-- **P&L source:** preference is broker deals (`profit + commission + swap`); if history is not ready, the last position snapshot is used and labelled `last_snapshot` in the ledger. Partial-bank P&L displayed mid-trade is an estimate; final broker deals own the realised total.
+- **P&L source:** preference is broker deals (`profit + commission + swap`); if history is not ready, the last position snapshot is used and labelled `last_snapshot` in the ledger. The initial stop, peak favourable excursion and current stop are stored per trade; final broker deals own the realised total.
 
 ## Agent design
 
@@ -54,7 +53,7 @@ All agents are deterministic programmatic evaluators, not free-form LLM prompts.
 | Breakout | 25-tick prior high/low, thrust in ATR, expansion | breakout direction | tanh thrust × expansion |
 | Order Flow | 20-tick up/down imbalance, spread drag | imbalance direction | |imbalance| × spread penalty |
 | Risk | account, positions, config, spread, ATR, spec | veto/none | deterministic rules only |
-| Execution | orders, partials, trails, time stop | executes | reports broker and cycle latency |
+| Execution | orders, break-even, stepped trail, time stop | executes | reports broker and cycle latency |
 | Memory/Learner | closed trade, votes, risk amount, P&L | none | bounded per-symbol weight updates |
 | Conductor | five opinions, regime, weights, cost | final call | weighted score, agreement, conflict, edge gates |
 
@@ -63,13 +62,13 @@ Regime multipliers: trend tape boosts Trend/Momentum/Breakout and dampens Revers
 ## Permanent memory schema
 
 - `trades`: one row per executed order; never deleted. Stores entry, risk, protection, P&L source, strategy version, vote snapshot (`votes_json`) and decision snapshot (`decision_json`).
-- `trade_events`: opened, stop_tightened, partial_close, closed, rejections/failures. Append-only triggers.
+- `trade_events`: opened, stop_tightened, closed, rejections/failures. Append-only triggers.
 - `events`: desk-level tape (account events, approvals, rejections, stale/latency skips, latching, promotions). Append-only triggers.
 - `learning_events`: one row per agent weight change with outcome, before/after weight, P&L, agreed/opposed note. Append-only triggers.
 - `agent_stats`: cumulative wins/losses/P&L and current weight per (agent, symbol).
 - `strategies`: versioned per symbol; a new version every 25 closed trades; old versions stay.
 - `equity_snapshots`: periodic account equity for the chart.
-- `account`: single live account row with Fernet-encrypted MT5 password and broker account id.
+- `account`: single live account row with Fernet-encrypted MT5 password, broker account id and the resolved Web Terminal host.
 - `settings`: current `DeskConfig` JSON.
 - `desk_state`: key/value state (armed flag, day-start equity, daily halt latch).
 
@@ -79,7 +78,7 @@ Secrets: broker password encrypted with Fernet using `KESTREL_ENCRYPTION_KEY` or
 
 | Failure | Behaviour |
 |---|---|
-| Broker has no MT5 Web Terminal / discovery fails | connect returns an explicit error; no fake state |
+| Broker has no MT5 Web Terminal / discovery fails | connect returns an explicit error; no fake state. Supply the optional host override to bypass discovery. |
 | Broker Web Terminal login fails | account status `error`, desk disarmed, detail shown in app; nothing traded |
 | Order rejected | `order_rejected` event, symbol released, cooldown; no retry loop |
 | Order timeout | `effect_unknown`; reconcile by client id; never blind-retry |

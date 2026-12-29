@@ -57,7 +57,7 @@ private data class Lesson(
 private val LESSONS = listOf(
     Lesson("EA ANATOMY", "Inside an EA that survives", "Inputs, chart graphics, risk panels and the order logic behind modern Expert Advisors.", "expert advisor EA design graphics MetaTrader 5", K.Amber, Art.EA),
     Lesson("TEAM DESIGN", "Inside a multi-agent desk", "How specialist bots form independent views, disagree and still reach one decision.", "multi agent AI trading bot architecture", K.Blue, Art.CONSENSUS),
-    Lesson("CAPITAL GUARD", "Risk first: the loss latch", "Position sizing, drawdown limits, break-even, trailing stops and banking partial profit.", "scalping risk management expert advisor", K.Coral, Art.RISK),
+    Lesson("CAPITAL GUARD", "Risk first: the loss latch", "Position sizing, drawdown limits, early break-even, stepped trailing stops and time stops.", "scalping risk management expert advisor", K.Coral, Art.RISK),
     Lesson("LIVE ROUTING", "How MT5 orders actually move", "Terminal, Expert Advisor, cloud API and broker: the real path of a live market order.", "MetaTrader 5 live order execution API", K.Mint, Art.ROUTER),
     Lesson("METALS", "Gold scalping: reading the tape", "XAUUSD microstructure, spread behaviour and volatility around sessions.", "XAUUSD gold scalping strategy expert advisor", K.Amber, Art.GOLD),
     Lesson("CRYPTO", "Crypto scalping that never sleeps", "BTC and ETH pairs, weekend liquidity and volatility traps on MT5.", "bitcoin crypto scalping bot MetaTrader 5", K.Violet, Art.CRYPTO),

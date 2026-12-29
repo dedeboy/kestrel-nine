@@ -91,11 +91,12 @@ fun BrokerSetupScreen(ui: UiState, viewModel: DeskViewModel) {
     val snapshot = ui.snapshot ?: return
     val account = snapshot.account
     val providers = snapshot.providers.ifEmpty {
-        listOf(ProviderDto("icmarkets", "IC Markets", "Global", listOf("ICMarketsSC-Live01", "ICMarketsSC-Demo")))
+        listOf(ProviderDto("icmarkets", "IC Markets", "Global", listOf("ICMarketsSC-MT5", "ICMarketsSC-Demo")), ProviderDto("deriv", "Deriv", "Global", listOf("DerivSVG-Server", "Deriv-Demo")))
     }
     var step by rememberSaveable { mutableIntStateOf(if (account.login.isNotBlank() || account.providerId.isNotBlank()) 1 else 0) }
     var providerId by rememberSaveable { mutableStateOf(account.providerId.ifBlank { "" }) }
     var server by rememberSaveable { mutableStateOf(account.server) }
+    var host by rememberSaveable { mutableStateOf(account.webtermHost) }
     var login by rememberSaveable { mutableStateOf(account.login) }
     var password by remember { mutableStateOf("") }
     var reveal by remember { mutableStateOf(false) }
@@ -253,8 +254,16 @@ fun BrokerSetupScreen(ui: UiState, viewModel: DeskViewModel) {
                         value = server,
                         onValueChange = { server = it; viewModel.clearError() },
                         label = "MT5 server",
-                        placeholder = "e.g. ICMarketsSC-Live01",
-                        supportingText = "Must match the server name shown in your MT5 login window.",
+                        placeholder = "e.g. DerivSVG-Server or ICMarketsSC-MT5",
+                        supportingText = "Use the exact server name from your MT5 login window. Any broker is supported.",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    KTextField(
+                        value = host,
+                        onValueChange = { host = it; viewModel.clearError() },
+                        label = "Web Terminal host (optional)",
+                        placeholder = "leave blank to discover automatically",
+                        supportingText = "Optional override such as mt5web.icmarkets.com. Kestrel resolves it from the server name when blank.",
                     )
                     if (selectedProvider != null && selectedProvider.servers.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
@@ -360,6 +369,7 @@ fun BrokerSetupScreen(ui: UiState, viewModel: DeskViewModel) {
                                         login = login.trim(),
                                         password = password,
                                         server = server.trim(),
+                                        host = host.trim(),
                                     ),
                                     patch,
                                 )
